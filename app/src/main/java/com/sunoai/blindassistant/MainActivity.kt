@@ -60,7 +60,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val elevenApiKey = "Sk_358b381303945fcdd78756533eb5559da6501f4c9f3931e0"
     private val femaleVoiceId = "Qdco8xGXiMJZ4OMhnmh8"
-    private val voiceSpeed = 1.18f
+    private val voiceSpeed = 1.04f
 
     private lateinit var orbView: SmoothOrbView
     private lateinit var statusText: TextView
@@ -307,8 +307,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("ur", "PK")
-            tts?.setSpeechRate(voiceSpeed)
+            tts?.language = Locale.ENGLISH
+            tts?.setPitch(1.08f)
+            tts?.setSpeechRate(1.0f)
             ttsReady = true
             if (savedUserName.isEmpty()) {
                 promptForNameIfNeeded()
@@ -354,7 +355,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val extracted = visionText.text.trim().replace("\n", ", ")
                 if (extracted.isNotEmpty()) {
                     val clipped = extracted.take(240)
-                    speak("Ji $who, is par likha hai: $clipped")
+                    speak("Ji $who, is par likha hai:$clipped")
                 } else if (isRoadMode) {
                     speak("Ji $who, samne rasta khula lag raha hai")
                 } else {
@@ -385,9 +386,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     setRequestProperty("Accept", "audio/mpeg")
                 }
 
+                val voiceSettings = JSONObject().apply {
+                    put("stability", 0.45)
+                    put("similarity_boost", 0.85)
+                    put("style", 0.20)
+                    put("use_speaker_boost", true)
+                }
+
                 val payload = JSONObject().apply {
                     put("text", message)
-                    put("model_id", "eleven_flash_v2_5")
+                    put("model_id", "eleven_multilingual_v2")
+                    put("voice_settings", voiceSettings)
                 }.toString()
 
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
@@ -415,7 +424,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 setDataSource(file.absolutePath)
                 prepare()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    playbackParams = PlaybackParams().setSpeed(voiceSpeed)
+                    playbackParams = PlaybackParams()
+                        .setSpeed(voiceSpeed)
+                        .setPitch(1.02f)
                 }
                 start()
                 setOnCompletionListener { mp ->
@@ -430,7 +441,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun speakFallback(message: String) {
         if (!ttsReady) return
-        tts?.setSpeechRate(voiceSpeed)
+        tts?.language = Locale.ENGLISH
+        tts?.setPitch(1.08f)
+        tts?.setSpeechRate(1.0f)
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "zimal_utt")
     }
 
@@ -441,437 +454,4 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 manager?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {
                 @Suppress("DEPRECATION")
-                val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern, -1)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun setActiveVisuals(active: Boolean) {
-        orbView.setListeningMode(active)
-        overlayView?.setListeningMode(active)
-    }
-
-    private fun handleTapSequence(count: Int) {
-        val who = nameTag()
-        when (count) {
-            2 -> {
-                isActiveMode = true
-                setActiveVisuals(true)
-                statusText.text = "ACTIVE • ${who.uppercase()}"
-                vibrateAlert(longArrayOf(0L, 50L, 50L, 50L))
-                speak("Ji $who")
-                startVoiceListening()
-            }
-            3 -> {
-                isActiveMode = false
-                isAskingUserName = false
-                setActiveVisuals(false)
-                statusText.text = "OFF • ${who.uppercase()}"
-                vibrateAlert(longArrayOf(0L, 120L))
-                speak("Off $who")
-                stopVoiceListening()
-            }
-            else -> {
-                orbView.triggerPulseFlash()
-                overlayView?.triggerPulseFlash()
-                vibrateAlert(longArrayOf(0L, 65L, 40L, 65L))
-            }
-        }
-    }
-
-    private fun hasAllRuntimePermissions(): Boolean {
-        return requiredPermissions.all {
-            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
-    private fun requestAllPermissionsOnce() {
-        permissionLauncher.launch(requiredPermissions)
-    }
-
-    private fun ensureOverlayAndBackground() {
-        setupButton.visibility = View.GONE
-        val serviceIntent = Intent(this, SunoBackgroundService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            overlaySettingsLauncher.launch(intent)
-        } else {
-            showFloatingOrbIfPermitted()
-        }
-    }
-
-    private fun showFloatingOrbIfPermitted() {
-        if (overlayAdded) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
-
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val params = WindowManager.LayoutParams(
-            dpToPx(88),
-            dpToPx(88),
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dpToPx(20)
-            y = dpToPx(120)
-        }
-
-        val orb = SmoothOrbView(this).apply {
-            alpha = 0.72f
-            var initialX = 0
-            var initialY = 0
-            var initialTouchX = 0f
-            var initialTouchY = 0f
-            var moved = false
-
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
-                        if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) {
-                            moved = true
-                            params.x = initialX + dx
-                            params.y = initialY + dy
-                            wm.updateViewLayout(this, params)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            overlayTapCount++
-                            overlayTapHandler.removeCallbacks(overlayTapRunnable)
-                            overlayTapHandler.postDelayed(overlayTapRunnable, 360L)
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-        }
-
-        try {
-            wm.addView(orb, params)
-            overlayView = orb
-            overlayAdded = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun openCameraForScene(purpose: String) {
-        val who = nameTag()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestAllPermissionsOnce()
-            return
-        }
-        cameraPurpose = purpose
-        if (purpose == "parchi") {
-            speak("Ji $who, parchi dekhne ke liye camera khol rahi hoon")
-        } else {
-            speak("Ji $who, rasta dekhne ke liye camera khol rahi hoon")
-        }
-        try {
-            val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-            cameraCaptureLauncher.launch(camIntent)
-        } catch (_: Exception) {
-            speak("Camera khul nahi saka $who")
-        }
-    }
-
-    private fun setupSpeechRecognizer() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {
-                    orbView.setAudioLevel(rmsdB)
-                    overlayView?.setAudioLevel(rmsdB)
-                }
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    if (isActiveMode) {
-                        tapHandler.postDelayed({ startVoiceListening() }, 150L)
-                    }
-                }
-                override fun onError(error: Int) {
-                    if (isActiveMode) {
-                        tapHandler.postDelayed({ startVoiceListening() }, 250L)
-                    }
-                }
-                override fun onResults(results: Bundle?) {
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val spoken = matches?.firstOrNull()?.trim().orEmpty()
-                    if (spoken.isNotEmpty() && isActiveMode) {
-                        if (isAskingUserName) {
-                            saveUserName(spoken)
-                        } else {
-                            executeVoiceCommand(spoken.lowercase(Locale.ROOT))
-                        }
-                    }
-                    if (isActiveMode) {
-                        tapHandler.postDelayed({ startVoiceListening() }, 150L)
-                    }
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
-    }
-
-    private fun startVoiceListening() {
-        if (!hasAllRuntimePermissions()) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        }
-        try {
-            speechRecognizer?.startListening(intent)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun stopVoiceListening() {
-        try {
-            speechRecognizer?.stopListening()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun isHarmfulCommand(cmd: String): Boolean {
-        val blockedWords = listOf(
-            "hack", "password", "otp", "pin", "fraud", "scam",
-            "bomb", "weapon", "kill", "harm", "nuqsan", "dhoka"
-        )
-        return blockedWords.any { cmd.contains(it) }
-    }
-
-    private fun stripWakeWord(cmd: String): String {
-        return cmd
-            .replace("zimal", "", ignoreCase = true)
-            .replace("aap", "", ignoreCase = true)
-            .trim()
-    }
-
-    private fun executeVoiceCommand(rawCmd: String) {
-        val who = nameTag()
-        if (isHarmfulCommand(rawCmd)) {
-            speak("Nahi $who, is se nuqsan ho sakta hai")
-            return
-        }
-
-        val cmd = stripWakeWord(rawCmd)
-        val acc = SunoAccessibilityService.instance
-
-        when {
-            cmd.contains("parchi") || cmd.contains("likha") || cmd.contains("read") || cmd.contains("padho") -> {
-                openCameraForScene("parchi")
-            }
-            cmd.contains("camera") || cmd.contains("sadak") || cmd.contains("rasta") || cmd.contains("deko") || cmd.contains("dekho") -> {
-                openCameraForScene("road")
-            }
-            cmd.contains("youtube") -> {
-                val queryPart = cmd.substringAfter("search", "").ifBlank {
-                    cmd.substringAfter("youtube", "")
-                }.replace("kholo", "").replace("karo", "").replace("aur", "").replace("is mein", "").replace("is me", "").trim()
-
-                if (queryPart.isNotEmpty()) {
-                    val encoded = URLEncoder.encode(queryPart, "UTF-8")
-                    val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
-                    startActivity(ytIntent)
-                    speak("Ji $who, $queryPart search kar rahi hoon")
-                } else {
-                    val launchYt = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
-                    startActivity(launchYt)
-                    speak("Ji $who, YouTube")
-                }
-            }
-            cmd.contains("neeche") || cmd.contains("down") || cmd.contains("scroll down") -> {
-                acc?.scrollScreen(down = true)
-                speak("Ji $who, neeche")
-            }
-            cmd.contains("upar") || cmd.contains("up") || cmd.contains("scroll up") -> {
-                acc?.scrollScreen(down = false)
-                speak("Ji $who, upar")
-            }
-            cmd.contains("back") || cmd.contains("wapas") -> {
-                acc?.goBack()
-                speak("Ji $who, wapas")
-            }
-            cmd.contains("home") -> {
-                acc?.goHome()
-                speak("Ji $who, home")
-            }
-            cmd.contains("whatsapp") -> {
-                val waIntent = packageManager.getLaunchIntentForPackage("com.whatsapp")
-                if (waIntent != null) {
-                    startActivity(waIntent)
-                    speak("Ji $who, WhatsApp")
-                }
-            }
-            cmd.contains("call") -> {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
-                startActivity(dialIntent)
-                speak("Ji $who, call")
-            }
-            else -> {
-                speak("Ji $who")
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        tapHandler.removeCallbacks(tapResetRunnable)
-        overlayTapHandler.removeCallbacks(overlayTapRunnable)
-        mediaPlayer?.release()
-        speechRecognizer?.destroy()
-        tts?.stop()
-        tts?.shutdown()
-        orbView.releaseAnimators()
-        overlayView?.let { v ->
-            v.releaseAnimators()
-            if (overlayAdded) {
-                try {
-                    (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v)
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    private fun dpToPx(dp: Int): Int {
-        return (dp * resources.displayMetrics.density).toInt()
-    }
-}
-
-class SmoothOrbView(context: Context) : View(context) {
-
-    private var rotationAngle = 0f
-    private var pulseScale = 1f
-    private var audioBoost = 0f
-    private var listening = false
-    private var flashAlpha = 0
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val rotAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 8000L
-        repeatCount = ValueAnimator.INFINITE
-        interpolator = LinearInterpolator()
-        addUpdateListener {
-            rotationAngle = it.animatedValue as Float
-            invalidate()
-        }
-    }
-
-    private val breathAnimator = ValueAnimator.ofFloat(0.95f, 1.06f).apply {
-        duration = 1500L
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        addUpdateListener {
-            pulseScale = it.animatedValue as Float
-            invalidate()
-        }
-    }
-
-    init {
-        rotAnimator.start()
-        breathAnimator.start()
-    }
-
-    fun setListeningMode(active: Boolean) {
-        listening = active
-        rotAnimator.duration = if (active) 3200L else 8000L
-        invalidate()
-    }
-
-    fun setAudioLevel(rmsdB: Float) {
-        audioBoost = ((rmsdB - 1f).coerceIn(0f, 10f)) / 10f * 0.16f
-        invalidate()
-    }
-
-    fun triggerPulseFlash() {
-        flashAlpha = 140
-        invalidate()
-    }
-
-    fun releaseAnimators() {
-        rotAnimator.cancel()
-        breathAnimator.cancel()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val baseRadius = (minOf(width, height) * 0.34f) * (pulseScale + audioBoost)
-
-        val coreColor = if (listening) Color.parseColor("#34D399") else Color.parseColor("#10B981")
-        val edgeColor = Color.TRANSPARENT
-
-        glowPaint.shader = RadialGradient(
-            cx,
-            cy,
-            baseRadius * 1.45f,
-            intArrayOf(coreColor, Color.parseColor("#3310B981"), edgeColor),
-            floatArrayOf(0.15f, 0.65f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, baseRadius * 1.45f, glowPaint)
-
-        ringPaint.color = if (listening) Color.parseColor("#A7F3D0") else Color.parseColor("#6EE7B7")
-        canvas.drawCircle(cx, cy, baseRadius, ringPaint)
-
-        val dotCount = 24
-        dotPaint.color = if (listening) Color.parseColor("#ECFDF5") else Color.parseColor("#86EFAC")
-        for (i in 0 until dotCount) {
-            val theta = Math.toRadians((i * (360.0 / dotCount)) + rotationAngle)
-            val orbitR = baseRadius * (0.82f + 0.14f * sin(theta * 3.0).toFloat())
-            val dx = cx + (orbitR * cos(theta)).toFloat()
-            val dy = cy + (orbitR * sin(theta)).toFloat()
-            val dotRadius = if (i % 3 == 0) 6.5f else 4f
-            canvas.drawCircle(dx, dy, dotRadius, dotPaint)
-        }
-
-        if (flashAlpha > 0) {
-            dotPaint.color = Color.argb(flashAlpha, 52, 211, 153)
-            canvas.drawCircle(cx, cy, baseRadius * 0.7f, dotPaint)
-            flashAlpha = (flashAlpha - 18).coerceAtLeast(0)
-            postInvalidateDelayed(30L)
-        }
-    }
-}
+                val vibrator = getSystemService(VIBR
