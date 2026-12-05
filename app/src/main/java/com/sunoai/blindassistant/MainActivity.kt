@@ -1,9 +1,18 @@
 package com.sunoai.blindassistant
 
 import android.Manifest
+import android.animation.ValueAnimator
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -22,6 +31,8 @@ import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -29,12 +40,17 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
@@ -43,9 +59,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val femaleVoiceId = "Qdco8xGXiMJZ4OMhnmh8"
     private val voiceSpeed = 1.15f
 
-    private lateinit var greenSphereView: GreenSphereView
+    private lateinit var orbView: SmoothOrbView
     private lateinit var statusText: TextView
+    private lateinit var modeBadgeText: TextView
     private lateinit var setupButton: Button
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
@@ -54,6 +72,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isActiveMode = false
     private var isAskingUserName = false
     private var cameraPurpose: String = "general"
+
     private var tapCount = 0
     private val tapHandler = Handler(Looper.getMainLooper())
     private val tapResetRunnable = Runnable {
@@ -93,44 +112,95 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         promptForNameIfNeeded()
     }
 
+    @Suppress("DEPRECATION")
     private val cameraCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { _ ->
+    ) { result ->
         val who = nameTag()
+        val bitmap = result.data?.extras?.get("data") as? Bitmap
+
         if (cameraPurpose == "parchi") {
-            speak("Ji $who, parchi ka photo capture ho gaya")
+            if (bitmap != null) {
+                readTextFromBitmap(bitmap, who, isRoadMode = false)
+            } else {
+                speak("Ji $who, parchi ki tasveer saaf nahi aayi")
+            }
         } else {
-            speak("Ji $who, rasta aur samne ka view capture ho gaya")
+            if (bitmap != null) {
+                readTextFromBitmap(bitmap, who, isRoadMode = true)
+            } else {
+                speak("Ji $who, samne ka rasta capture ho gaya")
+            }
         }
+
         if (isActiveMode) {
-            tapHandler.postDelayed({ startVoiceListening() }, 400L)
+            tapHandler.postDelayed({ startVoiceListening() }, 450L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         tts = TextToSpeech(this, this)
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#040806"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#040907"),
+                    Color.parseColor("#071510"),
+                    Color.parseColor("#030705")
+                )
+            )
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
 
-        greenSphereView = GreenSphereView(this).apply {
+        val topHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dpToPx(24), dpToPx(44), dpToPx(24), dpToPx(12))
             layoutParams = FrameLayout.LayoutParams(
-                dpToPx(240),
-                dpToPx(240),
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+
+        val titleText = TextView(this).apply {
+            text = "ZIMAL AI"
+            setTextColor(Color.parseColor("#ECFDF5"))
+            textSize = 24f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.14f
+            gravity = Gravity.CENTER
+        }
+
+        modeBadgeText = TextView(this).apply {
+            text = "2 TAPS: ON  •  3 TAPS: OFF"
+            setTextColor(Color.parseColor("#6EE7B7"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, dpToPx(6), 0, 0)
+        }
+
+        topHeader.addView(titleText)
+        topHeader.addView(modeBadgeText)
+
+        orbView = SmoothOrbView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                dpToPx(270),
+                dpToPx(270),
                 Gravity.CENTER
             )
         }
 
-        val controlsLayout = LinearLayout(this).apply {
+        val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dpToPx(24), dpToPx(36), dpToPx(24), dpToPx(36))
+            setPadding(dpToPx(24), dpToPx(20), dpToPx(24), dpToPx(42))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -139,32 +209,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         statusText = TextView(this).apply {
-            text = "ZIMAL AI"
-            setTextColor(Color.parseColor("#86EFAC"))
-            textSize = 16f
+            text = if (savedUserName.isNotEmpty()) "READY • ${savedUserName.uppercase()}" else "TAYAR"
+            setTextColor(Color.parseColor("#A7F3D0"))
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dpToPx(14))
+            setPadding(0, 0, 0, dpToPx(16))
         }
 
         setupButton = Button(this).apply {
             text = "ALLOW SETUP"
-            setBackgroundColor(Color.parseColor("#14532D"))
-            setTextColor(Color.parseColor("#DCFCE7"))
+            setTextColor(Color.parseColor("#ECFDF5"))
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dpToPx(28), dpToPx(14), dpToPx(28), dpToPx(14))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#065F46"))
+                cornerRadius = dpToPx(28).toFloat()
+                setStroke(dpToPx(1), Color.parseColor("#34D399"))
+            }
             setOnClickListener { requestAllPermissionsOnce() }
         }
 
-        controlsLayout.addView(statusText)
-        controlsLayout.addView(setupButton)
+        bottomPanel.addView(statusText)
+        bottomPanel.addView(setupButton)
 
-        root.addView(greenSphereView)
-        root.addView(controlsLayout)
+        root.addView(orbView)
+        root.addView(topHeader)
+        root.addView(bottomPanel)
         setContentView(root)
 
         root.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_DOWN) {
                 tapCount++
                 tapHandler.removeCallbacks(tapResetRunnable)
-                tapHandler.postDelayed(tapResetRunnable, 420L)
+                tapHandler.postDelayed(tapResetRunnable, 400L)
                 true
             } else {
                 false
@@ -199,8 +278,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (savedUserName.isNotEmpty() || !hasAllRuntimePermissions()) return
         isAskingUserName = true
         isActiveMode = true
-        greenSphereView.setListeningState(true)
-        statusText.text = "NAAM BATAEIN"
+        orbView.setListeningMode(true)
+        statusText.text = "APNA NAAM BATAEIN"
         speak("Main Zimal AI hoon. Aapka naam kya hai?")
         tapHandler.postDelayed({ startVoiceListening() }, 1500L)
     }
@@ -214,7 +293,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val finalName = if (cleaned.isNotEmpty()) cleaned.replaceFirstChar { it.uppercase() } else "Farhaz"
         prefs.edit().putString("user_name", finalName).apply()
         isAskingUserName = false
+        statusText.text = "READY • ${finalName.uppercase()}"
         speak("Theek hai $finalName. Do baar tap karein aur bolein.")
+    }
+
+    private fun readTextFromBitmap(bitmap: Bitmap, who: String, isRoadMode: Boolean = false) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val image = InputImage.fromBitmap(bitmap, 0)
+        recognizer.process(image)
+            .addOnSuccessListener { visionText ->
+                val extracted = visionText.text.trim().replace("\n", ", ")
+                if (extracted.isNotEmpty()) {
+                    val clipped = extracted.take(240)
+                    speak("Ji $who, is par likha hai:$clipped")
+                } else if (isRoadMode) {
+                    speak("Ji $who, samne rasta khula lag raha hai, koi likhai nahi mili")
+                } else {
+                    speak("Ji $who, parchi par koi saaf likhai nazar nahi aayi")
+                }
+            }
+            .addOnFailureListener {
+                speak("Ji $who, tasveer padhne mein masla aaya")
+            }
     }
 
     private fun speak(message: String) {
@@ -301,27 +401,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun handleTapSequence(count: Int) {
+        val who = nameTag()
         when (count) {
             2 -> {
                 isActiveMode = true
-                greenSphereView.setListeningState(true)
-                statusText.text = "ACTIVE"
-                vibrateAlert(longArrayOf(0L, 60L, 60L, 60L))
-                speak("Ji ${nameTag()}")
+                orbView.setListeningMode(true)
+                statusText.text = "ACTIVE • ${who.uppercase()}"
+                vibrateAlert(longArrayOf(0L, 55L, 55L, 55L))
+                speak("Ji $who")
                 startVoiceListening()
             }
             3 -> {
                 isActiveMode = false
                 isAskingUserName = false
-                greenSphereView.setListeningState(false)
-                statusText.text = "OFF"
-                vibrateAlert(longArrayOf(0L, 140L))
-                speak("Off ${nameTag()}")
+                orbView.setListeningMode(false)
+                statusText.text = "OFF • ${who.uppercase()}"
+                vibrateAlert(longArrayOf(0L, 130L))
+                speak("Off $who")
                 stopVoiceListening()
             }
             else -> {
-                greenSphereView.triggerAlertFlash("#7F1D1D")
-                vibrateAlert(longArrayOf(0L, 80L, 50L, 80L, 50L, 80L))
+                orbView.triggerPulseFlash()
+                vibrateAlert(longArrayOf(0L, 70L, 45L, 70L))
             }
         }
     }
@@ -368,7 +469,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    orbView.setAudioLevel(rmsdB)
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     if (isActiveMode) {
@@ -429,89 +532,3 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun stripWakeWord(cmd: String): String {
         return cmd
-            .replace("zimal", "", ignoreCase = true)
-            .replace("aap", "", ignoreCase = true)
-            .trim()
-    }
-
-    private fun executeVoiceCommand(rawCmd: String) {
-        val who = nameTag()
-        if (isHarmfulCommand(rawCmd)) {
-            speak("Nahi $who, is se nuqsan ho sakta hai")
-            return
-        }
-
-        val cmd = stripWakeWord(rawCmd)
-        val acc = SunoAccessibilityService.instance
-
-        when {
-            cmd.contains("parchi") || cmd.contains("likha") || cmd.contains("read") || cmd.contains("padho") -> {
-                openCameraForScene("parchi")
-            }
-            cmd.contains("camera") || cmd.contains("sadak") || cmd.contains("rasta") || cmd.contains("deko") || cmd.contains("dekho") -> {
-                openCameraForScene("road")
-            }
-            cmd.contains("youtube") -> {
-                val queryPart = cmd.substringAfter("search", "").ifBlank {
-                    cmd.substringAfter("youtube", "")
-                }.replace("kholo", "").replace("karo", "").replace("aur", "").replace("is mein", "").replace("is me", "").trim()
-
-                if (queryPart.isNotEmpty()) {
-                    val encoded = URLEncoder.encode(queryPart, "UTF-8")
-                    val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
-                    startActivity(ytIntent)
-                    speak("Ji $who, $queryPart search kar rahi hoon")
-                } else {
-                    val launchYt = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
-                    startActivity(launchYt)
-                    speak("Ji $who, YouTube")
-                }
-            }
-            cmd.contains("neeche") || cmd.contains("down") || cmd.contains("scroll down") -> {
-                acc?.scrollScreen(down = true)
-                speak("Ji $who, neeche")
-            }
-            cmd.contains("upar") || cmd.contains("up") || cmd.contains("scroll up") -> {
-                acc?.scrollScreen(down = false)
-                speak("Ji $who, upar")
-            }
-            cmd.contains("back") || cmd.contains("wapas") -> {
-                acc?.goBack()
-                speak("Ji $who, wapas")
-            }
-            cmd.contains("home") -> {
-                acc?.goHome()
-                speak("Ji $who, home")
-            }
-            cmd.contains("whatsapp") -> {
-                val waIntent = packageManager.getLaunchIntentForPackage("com.whatsapp")
-                if (waIntent != null) {
-                    startActivity(waIntent)
-                    speak("Ji $who, WhatsApp")
-                }
-            }
-            cmd.contains("call") -> {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
-                startActivity(dialIntent)
-                speak("Ji $who, call")
-            }
-            else -> {
-                speak("Ji $who")
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        tapHandler.removeCallbacks(tapResetRunnable)
-        mediaPlayer?.release()
-        speechRecognizer?.destroy()
-        tts?.stop()
-        tts?.shutdown()
-    }
-
-    private fun dpToPx(dp: Int): Int {
-        return (dp * resources.displayMetrics.density).toInt()
-    }
-}
